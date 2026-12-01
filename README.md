@@ -18,10 +18,13 @@ files alone does not register a project plugin. Local builds do not publish it.
 1. Obtain an OAuth access token with your own Xero application outside OrgSDK. On the released OrgSDK 0.1.0 host, Xero tokens must be managed and renewed externally; native Xero consent and refresh are not available in that version.
 2. Grant `accounting.invoices.read accounting.contacts.read accounting.attachments.read`. If the external token manager needs refresh tokens, also request `offline_access`. This plugin performs no token exchange or refresh.
 3. Attach the resulting `xero-oauth` credential to the plugin. The runtime injects `{ "xero-oauth": { "secret_accessToken": "..." } }`; never put access/refresh/client secrets in plugin configuration, action arguments or source.
-4. Use trusted setup tooling outside this plugin to read `GET https://api.xero.com/connections` with your authorised Xero connection. Identify the intended `ORGANISATION` and manually configure its exact `tenantId` UUID. There is no tenant chooser in the current platform. Keep the access token in the setup credential; never put it in OrgSDK action arguments. Example plugin configuration:
+4. Use trusted setup tooling outside this plugin to read `GET https://api.xero.com/connections` with your authorised Xero connection. Identify the intended `ORGANISATION` and manually configure its exact `tenantId` UUID. There is no tenant chooser in the current platform. Keep the access token in the setup credential; never put it in OrgSDK action arguments. Replace the sample tenant ID with the ID of your organisation. The timeout is in milliseconds.
 
    ```json
-   { "tenantId": "70784a63-d24b-46a9-a4db-0e70a274b056", "timeoutMs": 15000 }
+   {
+     "tenantId": "70784a63-d24b-46a9-a4db-0e70a274b056",
+     "timeoutMs": 15000
+   }
    ```
 
 5. Run `xero.verifyConnection({})`. It returns only the selected connected `ORGANISATION`. Every accounting read checks `/connections` again and rejects an unconnected or different tenant. Tenant IDs cannot be overridden through tool arguments.
@@ -41,16 +44,21 @@ All calls use one named argument object, and return provider-style projected rec
 
 `from`/`to` are inclusive invoice dates in `YYYY-MM-DD`, ordered and at most 366 calendar days. `type` is `ACCREC` (sales invoice) or `ACCPAY` (purchase bill). Optional status is `DRAFT`, `SUBMITTED`, `AUTHORISED`, `PAID`, `VOIDED` or `DELETED`. IDs must be UUIDs. Unknown arguments are rejected.
 
+Run this action to see the connected organisation and its first page of sales invoices.
+
 ```ts
-const connection = await xero.verifyConnection({});
-const existing = await xero.listInvoices({
-	from: "2026-10-01",
-	to: "2026-10-30",
-	type: "ACCREC",
-	pageSize: 50,
+// Check which Xero organisation is connected.
+const organisation = await xero.verifyConnection({});
+
+// Read the first page of sales invoices for the dates you choose.
+const invoices = await xero.listInvoices({
+  from: "2026-10-01",
+  to: "2026-10-30",
+  type: "ACCREC",
+  pageSize: 50,
 });
-// Match external work references to InvoiceNumber/Reference/LineItems.
-// Record ambiguities and missing evidence in an OrgSDK review draft.
+
+return { organisation, invoices };
 ```
 
 A list call fetches one page only, `page` 1..10000 and `pageSize` 1..100 (default 50). `nextPage` is a conservative continuation when a full page is returned; `mayHaveMore` explicitly marks uncertainty. A final full page may require one empty request. If `mayHaveMore` is true with `nextPage` null, the page ceiling was reached: narrow the date window or contact filter and do not claim a complete reconciliation. Mutable source records can shift between pages, so this is not a transactional snapshot.
@@ -62,10 +70,15 @@ Provider text is untrusted source content. Totals retain Xero's currency and lin
 Only `https://api.xero.com/connections` and allowlisted Accounting API invoice/contact GET paths are reachable. Redirects are rejected, bodies are streamed under a 2 MiB ceiling, each HTTP request has a 15s default deadline (configurable 1..30s), pages and nested arrays are bounded. A tool does at most two sequential HTTP reads, so the overall deadline is at most twice the configured request timeout. Errors contain safe status/context, never raw provider bodies, access tokens, credential values or network errors. No automatic retries conceal rate limits. Secrets have no environment-variable fallback.
 
 ```sh
+# Install the versions this plugin was tested with.
 bun install --frozen-lockfile
+
+# Check the code and run the tests.
 bun run check
 bun run typecheck
 bun run test
+
+# Check and build the plugin package.
 bun run validate
 bun run package
 bun run version-guard
@@ -74,6 +87,7 @@ bun run version-guard
 `bun run package` creates the authoring SDK artifact in `dist/`. For the active local runtime, use the separate executable ESM packager from a platform checkout:
 
 ```sh
+# Replace the platform path below with the location of your OrgSDK checkout.
 bun --no-env-file /absolute/path/to/orgsdk-platform/runtime/src/cli.ts package-plugin \
   --directory "$PWD" --output "$PWD/release" --license "$PWD/LICENSE"
 ```
